@@ -93,6 +93,26 @@
     var sel = $('#cur'); if (!sel) return;
     sel.onchange = function () { fxStore('pd_cur', sel.value === 'auto' ? null : sel.value); loadRates(); fillFx(); toast('Prices will show in ' + chosenCurrency()); };
   }
+
+  // The 3 numbers that matter most each week: new players, free-to-paid conversion, players on monthly plans.
+  function growthPanel(g) {
+    if (!g) return '';
+    var diff = g.new_7d - g.new_prev_7d;
+    var trend = diff > 0 ? '<span class="gup">▲ ' + diff + ' vs last week</span>' : diff < 0 ? '<span class="gdown">▼ ' + (-diff) + ' vs last week</span>' : '<span class="muted">same as last week</span>';
+    var weeks = g.weeks || [], max = Math.max.apply(null, weeks.concat([1]));
+    var bars = '<div class="gbars" title="New players per week, last 8 weeks">' + weeks.map(function (n) {
+      return '<i style="height:' + Math.max(6, Math.round(n / max * 100)) + '%"></i>'; }).join('') + '</div>';
+    var conv = g.trials ? Math.round(g.converted / g.trials * 100) + '%' : '–';
+    return '<section class="section"><h2>Growth</h2><p class="muted small" style="margin:-6px 0 10px">The 3 numbers to grow every week.</p><div class="stats growth">' +
+      '<div class="stat"><div class="muted small">New players this week</div><div class="v">' + g.new_7d + '</div><div class="small">' + trend + '</div>' + bars + '</div>' +
+      '<div class="stat"><div class="muted small">Free → paid</div><div class="v">' + conv + '</div><div class="small muted">' +
+        (g.trials ? g.converted + ' of ' + g.trials + ' free-lesson players went on to pay' : 'No free lessons yet') + '</div>' +
+        '<div class="small muted" style="margin-top:4px">' + g.paying + ' paying player' + (g.paying == 1 ? '' : 's') + ' in total</div></div>' +
+      '<div class="stat"><div class="muted small">On monthly plans</div><div class="v">' + g.on_plans + '</div><div class="small muted">' +
+        money(g.plans_mrr_pence) + ' a month in plans' + (g.plans_new_7d ? ' · ' + g.plans_new_7d + ' new this week' : '') + '</div>' +
+        '<div class="small muted" style="margin-top:4px">Padelent keeps ' + money(Math.round(g.plans_mrr_pence * 0.2)) + ' a month</div></div>' +
+      '</div></section>';
+  }
   function initials(n) {
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return (w.length ? w.slice(0, 2).map(function (x) { return x[0]; }).join('') : '?').toUpperCase();
@@ -1921,7 +1941,8 @@
     if (!me.is_admin) return go('#/');
     var t = ++navToken;
     loading('admin');
-    rpc('admin_overview').then(function (a) {
+    Promise.all([rpc('admin_overview'), rpc('admin_growth').catch(function () { return null; })]).then(function (res) {
+      var a = res[0], g = res[1];
       if (t !== navToken) return;
       var pending = a.coaches.filter(function (c) { return !c.approved; });
       var live = a.coaches.filter(function (c) { return c.approved; });
@@ -1945,7 +1966,7 @@
       }
       var players = a.player_list || [];
       render(shell('admin', '<div><h1>Admin</h1><p class="muted" style="margin-top:6px">Only you can see this page.</p></div>' + adminTabs('overview') +
-        '<div class="stats"><div class="stat"><div class="muted small">Players</div><div class="v">' + a.players + '</div></div>' +
+        growthPanel(g) + '<div class="stats"><div class="stat"><div class="muted small">Players</div><div class="v">' + a.players + '</div></div>' +
         '<div class="stat"><div class="muted small">Coaches live</div><div class="v">' + live.length + '</div></div>' +
         '<div class="stat"><div class="muted small">Lessons (done)</div><div class="v">' + a.lessons + ' <span class="muted small">(' + a.lessons_done + ')</span></div></div>' +
         '<div class="stat"><div class="muted small">Padelent share</div><div class="v">' + money(a.revenue_pence) + '</div></div></div>' +

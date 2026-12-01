@@ -340,3 +340,12 @@ a.lopt:hover, a.lopt:focus-visible { border-color: var(--acc); }
 .chatimg[data-media] img { min-height: 120px; background: var(--panel2, rgba(255,255,255,.04)); }
 .mprev img, .mprev video { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: #000; flex: none; }
 .mpick { margin-top: 8px; }
+
+/* Admin growth numbers */
+.growth .stat { display: flex; flex-direction: column; gap: 4px; }
+.gup { color: #8BE38B; font-weight: 600; } .gdown { color: #FF8A80; font-weight: 600; }
+.gbars { display: flex; align-items: flex-end; gap: 4px; height: 34px; margin-top: 8px; }
+.gbars i { flex: 1; background: rgba(215,242,58,.35); border-radius: 3px 3px 0 0; }
+.gbars i:last-child { background: #D7F23A; }
+.stats.growth { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 760px) { .stats.growth { grid-template-columns: 1fr !important; } }
