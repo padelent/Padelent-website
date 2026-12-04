@@ -110,7 +110,8 @@
         '<div class="small muted" style="margin-top:4px">' + g.paying + ' paying player' + (g.paying == 1 ? '' : 's') + ' in total</div></div>' +
       '<div class="stat"><div class="muted small">On monthly plans</div><div class="v">' + g.on_plans + '</div><div class="small muted">' +
         money(g.plans_mrr_pence) + ' a month in plans' + (g.plans_new_7d ? ' · ' + g.plans_new_7d + ' new this week' : '') + '</div>' +
-        '<div class="small muted" style="margin-top:4px">Padelent keeps ' + money(Math.round(g.plans_mrr_pence * 0.2)) + ' a month</div></div>' +
+        (g.circle_members != null ? '<div class="small muted" style="margin-top:4px">' + g.circle_members + ' in Inner Circles · ' + money(g.circle_mrr_pence) + ' a month</div>' : '') +
+        '<div class="small muted" style="margin-top:4px">Padelent keeps ' + money(Math.round(((g.plans_mrr_pence || 0) + (g.circle_mrr_pence || 0)) * 0.2)) + ' a month</div></div>' +
       '</div></section>';
   }
   function initials(n) {
@@ -963,7 +964,8 @@
     Promise.all([
       rest('coach_cards?select=*&id=eq.' + encodeURIComponent(id)),
       rest('reviews?select=rating,tags,comment,display_name,topic,created_at&coach_id=eq.' + encodeURIComponent(id) + '&order=created_at.desc&limit=40'),
-      bookingOptions(id)
+      bookingOptions(id),
+      circleInfo(id)
     ]).then(function (r) {
       if (t !== navToken) return;
       var c = r[0] && r[0][0], reviews = r[1] || [], preview = false, bo = r[2];
@@ -1049,7 +1051,7 @@
 
       render(shell('coaches',
         (preview ? '<div class="notice warn">' + I.info + '<span>Preview. Your profile is not public yet. We will approve it once it is complete.</span></div>' : '') +
-        '<div class="cpwrap">' + hero + stats + lessonsSec + about + specs + playing + revs + '</div>' + (bar ? bar + '<div style="height:70px"></div>' : ''), { narrow: true }));
+        '<div class="cpwrap">' + hero + stats + lessonsSec + circleSection(c, r[3], fn, isMe) + about + specs + playing + revs + '</div>' + (bar ? bar + '<div style="height:70px"></div>' : ''), { narrow: true }));
 
       var bio = $('#bio'), more = $('#more');
       if (bio && more && bio.scrollHeight > bio.clientHeight + 4) {
@@ -1057,8 +1059,217 @@
         more.onclick = function () { var open = bio.classList.toggle('open'); more.textContent = open ? 'Show less' : 'Read more'; };
       }
       if ($('#share')) $('#share').onclick = function () { shareProfile(c.id, c.full_name); };
+      hydrateTips($('#main')); wireJoin($('#main'));
       if ($('#allrevs')) $('#allrevs').onclick = function () { $('#revs').innerHTML = reviews.map(reviewHtml).join(''); this.remove(); };
     }).catch(function (e) { if (t === navToken) failed('coaches', e); });
+  }
+
+  /* ================================================================ Inner Circle */
+
+  function circleInfo(id) { return rpc('circle_info', { p_coach: id }).catch(function () { return null; }); }
+  function hydrateTips(root) {
+    $$('video[data-tip]', root).forEach(function (v) {
+      signedUrl(v.getAttribute('data-tip'), 'coach-tips').then(function (u) { v.src = u + '#t=0.1'; })
+        .catch(function () { v.outerHTML = '<div class="tlock"><span>Video unavailable</span></div>'; });
+    });
+  }
+  function tipCard(t, opts) {
+    opts = opts || {};
+    var open = !!t.video_path;
+    return '<div class="tip' + (open ? '' : ' locked') + '">' +
+      (open ? '<video controls playsinline preload="metadata" data-tip="' + esc(t.video_path) + '"></video>'
+            : '<div class="tlock">' + I.lock.replace('width="16" height="16"', 'width="30" height="30"') + '<span>Inner Circle</span></div>') +
+      '<div class="tbody"><b>' + esc(t.title) + '</b>' + (t.is_free ? '<i class="soon on">Free preview</i>' : '') +
+      (t.notes && open ? '<p class="small muted' + (opts.full ? '' : ' clamp') + '">' + esc(t.notes) + '</p>' : '') +
+      (opts.manage ? '<div class="tact"><button type="button" class="btn sm" data-free="' + t.id + '" data-to="' + (!t.is_free) + '">' + (t.is_free ? 'Make members-only' : 'Make free preview') + '</button>' +
+        '<button type="button" class="link" data-del="' + t.id + '">Delete</button></div>' : '') +
+      '</div></div>';
+  }
+  // The join panel: price, what members get, and the button (or why there is none).
+  function circleJoin(coachId, ci, fn) {
+    var a = ci.access, state;
+    if (a === 'coach') state = '<a class="btn sm acc" href="#/circle">Manage your Inner Circle</a>';
+    else if (a === 'circle') state = '<span class="inpill">✓ You’re in</span>' + (ci.member && ci.member.cancel_at_period_end && ci.member.renews_at ? '<span class="muted small">Ends ' + longDate(ci.member.renews_at) + '</span>' : '');
+    else if (a === 'plan') state = '<span class="inpill">✓ Included in your monthly plan</span>';
+    else if (a === 'admin') state = '<span class="inpill">Admin view</span>';
+    else if (me && me.role === 'coach') state = '';
+    else if (!ci.open) state = '<button class="btn" type="button" disabled>Opening soon</button>';
+    else state = '<button class="btn acc" type="button" data-join="' + coachId + '">Join for ' + money(ci.price_pence) + '/month</button>';
+    return '<div class="circlehead"><div><b>Join ' + esc(fn) + '’s Inner Circle</b><span>Get every drill and tip ' + esc(fn) + ' has posted, plus each new one as it drops. Cancel any time.</span></div>' +
+      '<em>' + price(ci.price_pence) + '<small>/month</small></em></div>' +
+      '<div class="circlestate">' + state + '<span class="muted small">' + plural(ci.count, 'tip') + (ci.free_count ? ' · ' + ci.free_count + ' free to watch' : '') + '</span></div>';
+  }
+  function wireJoin(root) {
+    $$('[data-join]', root).forEach(function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-join');
+        if (!me) return go('#/signup?next=' + encodeURIComponent('#/circle/' + id));
+        var label = b.textContent; b.disabled = true; b.textContent = 'Opening secure payment…';
+        rpc('circle_checkout', { p_coach: id }).then(function (url) { if (url) location.href = url; else go('#/circle/' + id); })
+          .catch(function (e) { toast(e.message, true); b.disabled = false; b.textContent = label; });
+      };
+    });
+  }
+  // The Inner Circle section on a coach's profile.
+  function circleSection(c, ci, fn, isMe) {
+    if (!ci || !(isMe || (ci.on && ci.count))) return '';
+    var tips = ci.tips || [];
+    return '<section class="cpsec"><div class="lab">Inner Circle</div><div class="circlebox">' +
+      (ci.on ? circleJoin(c.id, ci, fn) : '<p class="muted" style="margin:0">Your Inner Circle is switched off, so players can’t see it yet. <a href="#/circle">Set it up</a></p>') +
+      (tips.length ? '<div class="tips">' + tips.slice(0, 4).map(function (t) { return tipCard(t); }).join('') + '</div>' +
+        (tips.length > 4 ? '<a class="btn sm" href="#/circle/' + c.id + '" style="align-self:flex-start">See all ' + tips.length + ' tips</a>' : '')
+        : '<p class="muted small" style="margin:0">No tips posted yet.</p>') +
+      '</div></section>';
+  }
+
+  // Everyone: all of a coach's tips. Also where players land after paying.
+  function pageCircle(id) {
+    var t = ++navToken, joined = qs('joined') && me;
+    loading(me && me.role === 'coach' ? 'profile' : 'coaches');
+    Promise.all([
+      rest('coach_cards?select=id,full_name&id=eq.' + encodeURIComponent(id)).catch(function () { return []; }),
+      joined ? rpc('confirm_circle', { p_coach: id }).catch(function () { return null; }) : circleInfo(id)
+    ]).then(function (r) {
+      if (t !== navToken) return;
+      var c = (r[0] && r[0][0]) || (me && me.id === id ? { id: id, full_name: me.full_name } : null), ci = r[1];
+      if (!c || !ci) { render(shell('coaches', '<div class="empty"><h2>Inner Circle not found</h2><a class="btn acc" href="#/coaches">See all coaches</a></div>')); return; }
+      var fn = firstName(c.full_name) || 'this coach', tips = ci.tips || [];
+      var waiting = joined && !ci.access;
+      if (joined && ci.access === 'circle') toast('Welcome to ' + fn + '’s Inner Circle 🎾');
+      render(shell(me && me.role === 'coach' ? 'profile' : 'coaches',
+        '<a class="link" href="#/coach/' + id + '" style="align-self:flex-start">‹ ' + esc(c.full_name) + '’s profile</a>' +
+        '<div><h1>' + esc(fn) + '’s Inner Circle</h1></div>' +
+        (waiting ? '<div class="notice warn">' + I.info + '<span>We are still confirming your payment with Stripe. This usually takes a few seconds. <button class="link" id="again">Check again</button></span></div>' : '') +
+        (ci.on || ci.access === 'coach' ? '<div class="circlebox">' + (ci.on ? circleJoin(id, ci, fn) : '<p class="muted" style="margin:0">Your Inner Circle is switched off. <a href="#/circle">Set it up</a></p>') + '</div>' : '') +
+        (tips.length ? '<div class="tips">' + tips.map(function (x) { return tipCard(x, { full: true }); }).join('') + '</div>'
+          : '<div class="panel empty"><p class="muted">No tips posted yet.</p></div>'), { narrow: true }));
+      if ($('#again')) $('#again').onclick = function () { route(); };
+      hydrateTips($('#main')); wireJoin($('#main'));
+    }).catch(function (e) { if (t === navToken) failed('coaches', e); });
+  }
+
+  // Coach: switch Inner Circle on, set the price, post and manage tips.
+  function pageMyCircle() {
+    if (!needPlayer()) return;
+    if (me.role !== 'coach') return go('#/');
+    var t = ++navToken;
+    loading('profile');
+    rpc('circle_info', { p_coach: me.id }).then(function (ci) {
+      if (t !== navToken) return;
+      if (!ci) throw new Error('Inner Circle is not ready yet. Please try again later.');
+      drawMyCircle(ci);
+    }).catch(function (e) { if (t === navToken) failed('profile', e); });
+  }
+  function drawMyCircle(ci) {
+    var fee = C.platformFeePercent || 20, tips = ci.tips || [], freeLeft = Math.max(0, 2 - (ci.free_count || 0)), file = null;
+    render(shell('profile',
+      '<a class="link" href="#/profile" style="align-self:flex-start">‹ My coach profile</a>' +
+      '<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Inner Circle</h1>' +
+        '<p class="muted" style="margin-top:6px">Post tips and drills. Players pay you monthly to watch them all, and get a notification each time you post.</p></div>' +
+        '<a class="btn sm" href="#/coach/' + me.id + '">See it on your profile</a></div>' +
+      (ci.on && !ci.open ? '<div class="notice warn">' + I.info + '<span>Players can join once your payouts are set up. <a href="#/payouts">Set up payouts</a></span></div>' : '') +
+      '<div class="stats" style="grid-template-columns:repeat(3,1fr)"><div class="stat"><div class="muted small">Members</div><div class="v">' + (ci.members || 0) + '</div></div>' +
+        '<div class="stat"><div class="muted small">Tips</div><div class="v">' + (ci.count || 0) + '</div></div>' +
+        '<div class="stat"><div class="muted small">Free previews</div><div class="v">' + (ci.free_count || 0) + ' <span class="muted small">of 2</span></div></div></div>' +
+      '<form class="form" id="cs"><div class="lset"><label class="tg"><input type="checkbox" name="on"' + (ci.on ? ' checked' : '') + '><span></span><div><b>Offer Inner Circle</b>' +
+        '<small>You set the monthly price. Players on your monthly plan get it included. You receive ' + (100 - fee) + '%, Padelent keeps ' + fee + '%.</small></div></label>' +
+        '<div class="lsub"><span>£</span><input class="in" name="price" type="number" inputmode="decimal" min="2" max="100" step="0.5" value="' + (ci.price_pence ? ci.price_pence / 100 : '') + '" placeholder="e.g. 6">' +
+        '<span class="muted small" id="cyou"></span></div></div>' +
+        '<p class="err" id="ce" hidden></p><button class="btn acc" type="submit" style="align-self:flex-end">Save</button></form>' +
+      '<section class="section"><h2>Post a tip</h2><form class="form panel" id="tf">' +
+        '<label class="f">Title<input class="in" name="title" maxlength="100" placeholder="e.g. Fix your bandeja in 3 steps"></label>' +
+        '<label class="f">Notes <span class="hint">Optional: what to focus on and how to practise it</span><textarea class="in" name="notes" maxlength="1500" rows="3"></textarea></label>' +
+        '<div class="f" style="display:flex;flex-direction:column;gap:10px;font-weight:700">Video <span class="hint">Short and to the point works best, up to 2 minutes</span>' +
+          '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn sm" id="tvb">Choose video</button><span class="small muted" id="tvn"></span>' +
+          '<span class="prog" id="tprog" hidden><b></b></span></div><input type="file" id="tv" accept="video/*" hidden></div>' +
+        '<div class="lset"><label class="tg"><input type="checkbox" name="free"' + (freeLeft ? '' : ' disabled') + '><span></span><div><b>Free preview</b><small>' +
+          (freeLeft ? 'Anyone can watch it, so players see what members get. ' + freeLeft + ' of 2 left.' : 'You already have 2 free previews. Make one members-only to use this.') + '</small></div></label></div>' +
+        '<p class="err" id="te" hidden></p><button class="btn acc big" type="submit" style="align-self:flex-end">Post tip</button></form></section>' +
+      '<section class="section"><h2>Your tips (' + tips.length + ')</h2>' + (tips.length
+        ? '<div class="tips">' + tips.map(function (x) { return tipCard(x, { manage: true, full: true }); }).join('') + '</div>'
+        : '<div class="panel empty"><p class="muted">Your tips will show here. Post your first one above.</p></div>') + '</section>', { narrow: true }));
+    hydrateTips($('#main'));
+    var cs = $('#cs');
+    function you() { var v = Math.round(parseFloat(cs.price.value) * 100) || 0; $('#cyou').textContent = v ? 'a month · you receive ' + money(Math.round(v * (100 - fee) / 100)) : 'a month'; }
+    cs.price.oninput = you; you();
+    cs.onsubmit = function (ev) {
+      ev.preventDefault();
+      var e = $('#ce'), b = $('button[type=submit]', cs), v = Math.round(parseFloat(cs.price.value) * 100), on = cs.on.checked;
+      e.hidden = true;
+      if ((on || cs.price.value) && !(v >= 200 && v <= 10000)) { e.textContent = 'Set a monthly price between £2 and £100.'; e.hidden = false; return; }
+      b.disabled = true;
+      rpc('set_circle', { p_on: on, p_price_pence: v || null }).then(function (ci2) {
+        toast(on ? 'Inner Circle is on at ' + money(v) + ' a month' : 'Inner Circle is off'); drawMyCircle(ci2);
+      }).catch(function (err) { e.textContent = err.message; e.hidden = false; b.disabled = false; });
+    };
+    var tf = $('#tf');
+    $('#tvb').onclick = function () { $('#tv').click(); };
+    $('#tv').onchange = function (ev) {
+      var f = ev.target.files[0]; if (!f) return;
+      if (f.size > (canShrink() ? MAX_IN_MB : MAX_MB) * 1048576) { toast('That video is too big. Keep tips under 2 minutes.', true); return; }
+      primeAudio(); file = f; $('#tvn').textContent = f.name || 'Video ready'; $('#tvb').textContent = 'Change video';
+    };
+    tf.onsubmit = function (ev) {
+      ev.preventDefault();
+      var e = $('#te'), b = $('button[type=submit]', tf), prog = $('#tprog'), title = tf.title.value.trim();
+      e.hidden = true;
+      if (!title) { e.textContent = 'Give your tip a title.'; e.hidden = false; return; }
+      if (!file) { e.textContent = 'Choose a video for your tip.'; e.hidden = false; return; }
+      b.disabled = true; b.textContent = 'Preparing…'; prog.hidden = false;
+      prepareVideo(file, function (r) { b.textContent = 'Shrinking video…'; $('b', prog).style.width = Math.round(r * 100) + '%'; })
+        .then(function (v) {
+          b.textContent = 'Uploading…';
+          return upload('coach-tips', me.id + '/tip-' + Date.now() + '-' + rand() + '.' + v.ext, v.blob, v.type, function (r) { $('b', prog).style.width = Math.round(r * 100) + '%'; });
+        })
+        .then(function (path) { return rpc('save_tip', { p_id: null, p_title: title, p_notes: tf.notes.value, p_video: path, p_free: tf.free.checked }); })
+        .then(function (ci2) { toast('Tip posted' + (ci2.members ? '. Your members have been notified.' : '')); drawMyCircle(ci2); })
+        .catch(function (err) { e.textContent = err.message; e.hidden = false; b.disabled = false; b.textContent = 'Post tip'; prog.hidden = true; });
+    };
+    $$('[data-free]').forEach(function (b) {
+      b.onclick = function () {
+        var tip = tips.filter(function (x) { return x.id === b.getAttribute('data-free'); })[0]; if (!tip) return;
+        b.disabled = true;
+        rpc('save_tip', { p_id: tip.id, p_title: tip.title, p_notes: tip.notes, p_video: null, p_free: b.getAttribute('data-to') === 'true' })
+          .then(drawMyCircle).catch(function (err) { toast(err.message, true); b.disabled = false; });
+      };
+    });
+    $$('[data-del]').forEach(function (b) {
+      b.onclick = function () {
+        if (!confirm('Delete this tip? Members will no longer see it.')) return;
+        b.disabled = true;
+        rpc('delete_tip', { p_id: b.getAttribute('data-del') }).then(function (ci2) { toast('Tip deleted'); drawMyCircle(ci2); })
+          .catch(function (err) { toast(err.message, true); b.disabled = false; });
+      };
+    });
+  }
+
+  // Player profile: the Inner Circles I'm in, with cancel.
+  function loadMyCircles() {
+    var box = $('#circles'); if (!box) return;
+    rpc('my_circles').then(function (list) {
+      if (!list || !list.length || !$('#circles')) return;
+      box.innerHTML = '<section class="section"><h2>My Inner Circles</h2><div class="panel">' + list.map(function (m) {
+        var fn = firstName(m.coach_name);
+        return '<div class="admin-coach"><span class="avatar" style="width:48px;height:48px;border-radius:12px;background:' + grad(m.coach_id) + '">' +
+            (m.photo_url ? '<img src="' + esc(m.photo_url) + '" alt="">' : esc(initials(m.coach_name))) + '</span>' +
+          '<div style="flex:1;min-width:0"><b>' + esc(fn) + '’s Inner Circle</b><div class="muted small">' + money(m.price_pence) + '/month · ' + plural(m.tips, 'tip') + '</div>' +
+            '<div class="small' + (m.status === 'past_due' ? '" style="color:var(--amber)' : ' muted') + '">' + (m.status === 'past_due' ? 'Your last payment did not go through. Stripe will try your card again.'
+              : m.renews_at ? (m.cancel_at_period_end ? 'Ends ' : 'Renews ') + longDate(m.renews_at) : '') + '</div></div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px"><a class="btn sm acc" href="#/circle/' + m.coach_id + '">Watch tips</a>' +
+            '<button class="btn sm" type="button" data-ccancel="' + m.id + '" data-to="' + (!m.cancel_at_period_end) + '" data-name="' + esc(fn) + '" data-end="' + esc(m.renews_at || '') + '">' +
+            (m.cancel_at_period_end ? 'Keep it' : 'Cancel') + '</button></div></div>';
+      }).join('') + '</div></section>';
+      $$('[data-ccancel]', box).forEach(function (b) {
+        b.onclick = function () {
+          var cancel = b.getAttribute('data-to') === 'true', end = b.getAttribute('data-end');
+          if (cancel && !confirm('Cancel ' + b.getAttribute('data-name') + '’s Inner Circle? You keep it until ' + (end ? longDate(end) : 'the end of this month') + ', and you will not be charged again.')) return;
+          b.disabled = true;
+          rpc('set_circle_cancel', { p_member: b.getAttribute('data-ccancel'), p_cancel: cancel })
+            .then(function () { toast(cancel ? 'Cancelled. You keep access until the end of the month.' : 'Your Inner Circle will keep going.'); loadMyCircles(); })
+            .catch(function (err) { toast(err.message, true); b.disabled = false; });
+        };
+      });
+    }).catch(function () {});
   }
 
   /* ================================================================ booking */
@@ -1768,6 +1979,7 @@
     render(shell('profile',
       '<div><h1>My padel profile</h1></div>' +
       '<div class="notice">' + I.lock + '<span>Private. Only coaches you book a lesson with can see this. It helps them coach your game, not a generic one.</span></div>' +
+      '<div id="circles"></div>' +
       '<form class="form" id="f">' +
       '<label class="f">Name<input class="in" name="full_name" maxlength="80" value="' + esc(me.full_name) + '" autocomplete="name"></label>' +
       '<div class="f" style="display:flex;flex-direction:column;gap:10px;font-weight:700"><span style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">Level rating <span class="hint">Use your Playtomic level if you have one</span></span>' +
@@ -1781,7 +1993,7 @@
       '<div class="f" style="display:flex;flex-direction:column;gap:10px;font-weight:700">What do you want to work on? <span class="hint">Pick as many as you like</span>' + multiBtns('working_on', WORK_ON, p.working_on) + '</div>' +
       '<label class="f">Your goal<textarea class="in" name="goal" maxlength="500" rows="3" placeholder="e.g. Move up to level 4 and win our club league">' + esc(p.goal) + '</textarea></label>' +
       '<p class="err" id="e" hidden></p><button class="btn acc big" type="submit" style="align-self:flex-end">Save profile</button></form>' + logoutBtn(), { narrow: true }));
-    wireChips($('#f')); wireLogout();
+    wireChips($('#f')); wireLogout(); loadMyCircles();
     $('#f').onsubmit = function (ev) {
       ev.preventDefault();
       var f = ev.target, b = $('button[type=submit]', f), e = $('#e');
@@ -1837,6 +2049,8 @@
         '<div class="lset"><label class="tg"><input type="checkbox" name="offers_monthly"' + (c.offers_monthly ? ' checked' : '') + '><span></span><div><b>Monthly plan</b><small>Regular players pay you monthly and send up to a set number of lessons a week. They can cancel any time.</small></div></label>' +
           '<div class="lsub"><span>£</span><input class="in" name="monthly_price" type="number" inputmode="decimal" min="5" max="1000" step="1" value="' + (c.monthly_price_pence ? c.monthly_price_pence / 100 : '') + '" placeholder="e.g. 99"><span class="muted small">a month, up to</span>' +
           '<select class="in" name="monthly_vpw" style="width:auto">' + [1, 2, 3, 4, 5, 7].map(function (n) { return '<option value="' + n + '"' + (n === (c.monthly_videos_per_week || 1) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select><span class="muted small">lessons a week</span></div></div>' +
+        '<a class="lset golink" href="#/circle"><div class="gorow"><div><b>Inner Circle</b><small>Post tips and drills. Players pay you monthly to watch them all.</small></div>' +
+          '<i class="soon' + (c.circle_on ? ' on">On · ' + money(c.circle_price_pence) + '/month' : '">Set up') + '</i><span class="gochev" aria-hidden="true">›</span></div></a>' +
       '</div>' +
       '<div class="f" style="display:flex;flex-direction:column;gap:10px;font-weight:700">Specialities' + multiBtns('specialities', SPECIALITIES, c.specialities) + '</div>' +
       '<div class="row2"><div class="f" style="display:flex;flex-direction:column;gap:10px;font-weight:700">Plays with' + segBtns('hand', [['right', 'Right hand'], ['left', 'Left hand']], c.hand) + '</div>' +
@@ -1906,20 +2120,28 @@
     if (me.role !== 'coach') return go('#/');
     var t = ++navToken;
     loading('earnings');
-    Promise.all([rpc('coach_feed'), rpc('coach_plans').catch(function () { return null; })]).then(function (res) {
+    Promise.all([rpc('coach_feed'), rpc('coach_plans').catch(function () { return null; }), rpc('coach_circle').catch(function () { return null; })]).then(function (res) {
       if (t !== navToken) return;
-      var feed = res[0], plans = res[1] || { members: [], payments: [] };
+      var feed = res[0], plans = res[1] || { members: [], payments: [] }, circ = res[2] || { members: [], payments: [] };
       var done = (feed || []).filter(earns);
       var now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1);
-      var planPay = plans.payments || [], members = plans.members || [];
+      var planPay = (plans.payments || []).concat(circ.payments || []), members = plans.members || [], cMembers = circ.members || [], cPay = circ.payments || [];
       var total = done.reduce(function (s, l) { return s + l.price_pence - l.platform_fee_pence; }, 0) + planPay.reduce(function (s, x) { return s + x.share_pence; }, 0);
       var month = done.filter(function (l) { return new Date(l.created_at) >= m0; }).reduce(function (s, l) { return s + l.price_pence - l.platform_fee_pence; }, 0) +
         planPay.filter(function (x) { return new Date(x.created_at) >= m0; }).reduce(function (s, x) { return s + x.share_pence; }, 0);
-      var planSec = (members.length || planPay.length) ? '<section class="section"><h2>Monthly plans</h2>' +
+      var circleSec = (cMembers.length || cPay.length) ? '<section class="section"><h2>Inner Circle</h2>' +
+        '<div class="panel" style="overflow-x:auto"><p class="muted small" style="margin:0 0 10px">' + plural(cMembers.length, 'member') + ' in your Inner Circle. You get ' + (100 - (C.platformFeePercent || 20)) + '% of each monthly payment. <a href="#/circle">Manage tips</a></p>' +
+        (cMembers.length ? '<table class="table"><thead><tr><th>Player</th><th>Price</th><th>Next payment</th></tr></thead><tbody>' + cMembers.map(function (m) {
+          return '<tr><td>' + esc(m.player_name) + '</td><td>' + money(m.price_pence) + '/month</td><td>' + (m.status === 'past_due' ? '<span style="color:var(--amber)">Payment failed</span>' : m.cancel_at_period_end ? 'Ends ' + (m.renews_at ? shortDate(m.renews_at) : '') : m.renews_at ? shortDate(m.renews_at) : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
+        (cPay.length ? '<table class="table" style="margin-top:12px"><thead><tr><th>Date</th><th>Player</th><th>Payment</th><th>You earn</th></tr></thead><tbody>' + cPay.map(function (x) {
+          return '<tr><td>' + shortDate(x.created_at) + '</td><td>' + esc(x.player_name) + '</td><td>' + money(x.amount_pence) + '</td><td><b>' + money(x.share_pence) + '</b>' + (x.paid_out ? '' : ' <span class="muted small">(sending)</span>') + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
+        '</div></section>' : '';
+      var planPayOnly = plans.payments || [];
+      var planSec = (members.length || planPayOnly.length) ? '<section class="section"><h2>Monthly plans</h2>' +
         '<div class="panel" style="overflow-x:auto"><p class="muted small" style="margin:0 0 10px">' + plural(members.length, 'player') + ' on a monthly plan with you. You get ' + (100 - (C.platformFeePercent || 20)) + '% of each monthly payment.</p>' +
         (members.length ? '<table class="table"><thead><tr><th>Player</th><th>Plan</th><th>Next payment</th></tr></thead><tbody>' + members.map(function (m) {
           return '<tr><td>' + esc(m.player_name) + '</td><td>' + money(m.price_pence) + '/month · ' + m.videos_per_week + ' a week</td><td>' + (m.status === 'past_due' ? '<span style="color:var(--amber)">Payment failed</span>' : m.cancel_at_period_end ? 'Ends ' + (m.renews_at ? shortDate(m.renews_at) : '') : m.renews_at ? shortDate(m.renews_at) : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
-        (planPay.length ? '<table class="table" style="margin-top:12px"><thead><tr><th>Date</th><th>Player</th><th>Payment</th><th>You earn</th></tr></thead><tbody>' + planPay.map(function (x) {
+        (planPayOnly.length ? '<table class="table" style="margin-top:12px"><thead><tr><th>Date</th><th>Player</th><th>Payment</th><th>You earn</th></tr></thead><tbody>' + planPayOnly.map(function (x) {
           return '<tr><td>' + shortDate(x.created_at) + '</td><td>' + esc(x.player_name) + '</td><td>' + money(x.amount_pence) + '</td><td><b>' + money(x.share_pence) + '</b>' + (x.paid_out ? '' : ' <span class="muted small">(sending)</span>') + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
         '</div></section>' : '';
       render(shell('earnings', '<div><h1>Earnings</h1><p class="muted" style="margin-top:6px">What you earn from finished lessons, after Padelent’s ' + (C.platformFeePercent || 20) + '% share.</p></div>' +
@@ -1930,7 +2152,7 @@
         '<div class="stat"><div class="muted small">Lessons done</div><div class="v">' + done.length + '</div></div></div>' +
         (done.length ? '<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th>Date</th><th>Player</th><th>Lesson</th><th>Price</th><th>You earn</th></tr></thead><tbody>' +
           done.map(function (l) { var mp = l.kind === 'monthly'; return '<tr><td>' + shortDate(l.created_at) + '</td><td>' + esc(l.player_name) + '</td><td>' + esc(l.topic) + '</td><td>' + (mp ? 'Monthly plan' : money(l.price_pence)) + '</td><td><b>' + (mp ? '–' : money(l.price_pence - l.platform_fee_pence)) + '</b></td></tr>'; }).join('') +
-          '</tbody></table></div>' : '<div class="panel empty"><p class="muted">Finished lessons will show here.</p></div>') + planSec));
+          '</tbody></table></div>' : '<div class="panel empty"><p class="muted">Finished lessons will show here.</p></div>') + planSec + circleSec));
     }).catch(function (e) { if (t === navToken) failed('earnings', e); });
   }
 
@@ -2118,6 +2340,8 @@
     if (path === '#/lessons') return pageLessons();
     if (path === '#/profile') return pageProfile();
     if (path === '#/earnings') return pageEarnings();
+    if (path === '#/circle') return pageMyCircle();
+    if ((m = /^#\/circle\/([0-9a-f-]{36})$/.exec(path))) return pageCircle(m[1]);
     if (path === '#/payouts') return pagePayouts();
     if ((m = /^#\/paid\/([0-9a-f-]{36})$/.exec(path))) return pagePaid(m[1]);
     if (path === '#/admin') return pageAdmin();

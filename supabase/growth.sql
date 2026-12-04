@@ -1,5 +1,5 @@
 -- Padelent: the 3 growth numbers on the Admin page (new players, free-to-paid conversion, players on monthly plans).
--- Paste all of this into the Supabase SQL Editor and press Run. Safe to run again. It only reads data.
+-- Paste all of this into the Supabase SQL Editor and press Run, after inner-circle.sql. Safe to run again. It only reads data.
 
 create or replace function public.admin_growth() returns json
 language plpgsql stable security definer set search_path = public as $$
@@ -15,7 +15,9 @@ begin
   paid as (
     select player_id, created_at from public.lessons where kind = 'single' and paid and status <> 'pending_payment'
     union all
-    select player_id, created_at from public.subscriptions where status in ('active', 'past_due', 'cancelled')),
+    select player_id, created_at from public.subscriptions where status in ('active', 'past_due', 'cancelled')
+    union all
+    select player_id, created_at from public.circle_members where status in ('active', 'past_due', 'cancelled')),
   converted as (select distinct t.player_id from trial t join paid p on p.player_id = t.player_id and p.created_at >= t.first_free)
   select json_build_object(
     'new_7d', (select count(*) from players where created_at >= now() - interval '7 days'),
@@ -27,6 +29,8 @@ begin
     'on_plans', (select count(distinct player_id) from public.subscriptions where status in ('active', 'past_due')),
     'plans_new_7d', (select count(*) from public.subscriptions where status in ('active', 'past_due', 'cancelled') and created_at >= now() - interval '7 days'),
     'plans_mrr_pence', (select coalesce(sum(price_pence), 0) from public.subscriptions where status in ('active', 'past_due')),
+    'circle_members', (select count(*) from public.circle_members where status in ('active', 'past_due')),
+    'circle_mrr_pence', (select coalesce(sum(price_pence), 0) from public.circle_members where status in ('active', 'past_due')),
     'weeks', (select json_agg(n order by w desc) from (
         select w, (select count(*) from players p where p.created_at >= now() - (w + 1) * interval '7 days'
                                                      and p.created_at < now() - w * interval '7 days') as n
