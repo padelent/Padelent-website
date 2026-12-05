@@ -379,3 +379,15 @@ a.lopt:hover, a.lopt:focus-visible { border-color: var(--acc); }
 .gorow .soon { margin-left: 0; white-space: nowrap; }
 .gochev { font-size: 26px; color: var(--muted); line-height: 1; }
 @media (max-width: 560px) { .circlehead { flex-direction: column; gap: 8px; } .tips { gap: 10px; } }
+
+/* Tip videos: full screen button, and bigger tips on the Inner Circle page */
+.tvid { position: relative; background: #000; }
+.tvid video { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; display: block; }
+.tvid:fullscreen video, .tvid:-webkit-full-screen video { aspect-ratio: auto; height: 100%; object-fit: contain; }
+.tfull { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 99px;
+  background: rgba(10,20,32,.72); color: #fff; font: 700 13px var(--body); padding: 7px 11px; cursor: pointer; backdrop-filter: blur(6px); }
+.tips.big { grid-template-columns: 1fr; gap: 16px; }
+.tips.big .tvid video, .tips.big .tlock { aspect-ratio: 16 / 10; object-fit: contain; }
+.tips.big .tbody b { font-size: 18px; }
+.tips:not(.big) .tfull span { display: none; }
+.tips:not(.big) .tfull { padding: 8px; }

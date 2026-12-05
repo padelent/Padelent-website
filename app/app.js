@@ -430,7 +430,7 @@
       if (!body && !(vr && vr.blob()) && !mp.has()) { e.textContent = 'Write a message, record a voice note or add a photo or video first.'; e.hidden = false; return; }
       var btn = $('button[type=submit]', form);
       if (btn.getAttribute('data-confirm') && !confirm(btn.getAttribute('data-confirm'))) return;
-      btn.disabled = true; var label = btn.textContent;
+      primeAudio(); btn.disabled = true; var label = btn.textContent;
       var status = function (t) { btn.textContent = t; };
       status(vr && vr.blob() ? 'Sending voice note…' : 'Sending…');
       var audio = null;
@@ -609,7 +609,12 @@
   function canShrink() { return !!recorderType(); }
   function audioFor(file) {
     if (!audioCtx || file.size > 300 * 1048576) return Promise.resolve(null);
-    return file.arrayBuffer()
+    var ready = audioCtx.state === 'running' ? Promise.resolve() :
+      Promise.race([audioCtx.resume().catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]);
+    return ready.then(function () {
+      if (audioCtx.state !== 'running') throw new Error('audio-off');   // sound could not be copied
+      return file.arrayBuffer();
+    })
       .then(function (buf) { return new Promise(function (res, rej) { audioCtx.decodeAudioData(buf, res, rej); }); })
       .then(function (ab) {
         var dest = audioCtx.createMediaStreamDestination();
@@ -656,7 +661,7 @@
             var blob = new Blob(chunks, { type: type });
             cleanup();
             if (!blob.size) return reject(new Error('empty'));
-            resolve({ blob: blob, type: type, ext: type === 'video/mp4' ? 'mp4' : 'webm' });
+            resolve({ blob: blob, type: type, ext: type === 'video/mp4' ? 'mp4' : 'webm', sound: !!(a && a.track) });
           };
           function draw() {
             g.drawImage(v, 0, 0, cw, ch);
@@ -676,7 +681,11 @@
   function prepareVideo(f, onShrink) {
     var orig = { blob: f, type: typeOf(f), ext: extOf(f) || (typeOf(f) === 'video/quicktime' ? 'mov' : 'mp4') };
     var p = (f.size > SHRINK_OVER && canShrink())
-      ? shrinkVideo(f, onShrink).then(function (r) { return r.blob.size < f.size ? r : orig; }).catch(function () { return orig; })
+      ? shrinkVideo(f, onShrink).then(function (r) {
+          if (r.blob.size >= f.size) return orig;
+          if (!r.sound && f.size <= MAX_MB * 1048576) return orig;   // keep the sound
+          return r;
+        }).catch(function () { return orig; })
       : Promise.resolve(orig);
     return p.then(function (r) {
       if (r.blob.size > MAX_MB * 1048576) throw new Error((f.name || 'That video') + ' is too long to send. Trim it to under 4 minutes and try again.');
@@ -1067,7 +1076,15 @@
   /* ================================================================ Inner Circle */
 
   function circleInfo(id) { return rpc('circle_info', { p_coach: id }).catch(function () { return null; }); }
+  function fullScreen(v) {
+    try {
+      if (v.webkitEnterFullscreen) { v.webkitEnterFullscreen(); v.play().catch(function () {}); return; }   // iPhone
+      var el = v.parentNode, fs = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (fs) { fs.call(el); v.play().catch(function () {}); }
+    } catch (e) {}
+  }
   function hydrateTips(root) {
+    $$('.tfull', root).forEach(function (b) { b.onclick = function () { fullScreen($('video', b.parentNode)); }; });
     $$('video[data-tip]', root).forEach(function (v) {
       signedUrl(v.getAttribute('data-tip'), 'coach-tips').then(function (u) { v.src = u + '#t=0.1'; })
         .catch(function () { v.outerHTML = '<div class="tlock"><span>Video unavailable</span></div>'; });
@@ -1077,7 +1094,8 @@
     opts = opts || {};
     var open = !!t.video_path;
     return '<div class="tip' + (open ? '' : ' locked') + '">' +
-      (open ? '<video controls playsinline preload="metadata" data-tip="' + esc(t.video_path) + '"></video>'
+      (open ? '<div class="tvid"><video controls playsinline preload="metadata" data-tip="' + esc(t.video_path) + '"></video>' +
+        '<button type="button" class="tfull" aria-label="Full screen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Full screen</span></button></div>'
             : '<div class="tlock">' + I.lock.replace('width="16" height="16"', 'width="30" height="30"') + '<span>Inner Circle</span></div>') +
       '<div class="tbody"><b>' + esc(t.title) + '</b>' + (t.is_free ? '<i class="soon on">Free preview</i>' : '') +
       (t.notes && open ? '<p class="small muted' + (opts.full ? '' : ' clamp') + '">' + esc(t.notes) + '</p>' : '') +
@@ -1141,7 +1159,7 @@
         '<div><h1>' + esc(fn) + '’s Inner Circle</h1></div>' +
         (waiting ? '<div class="notice warn">' + I.info + '<span>We are still confirming your payment with Stripe. This usually takes a few seconds. <button class="link" id="again">Check again</button></span></div>' : '') +
         (ci.on || ci.access === 'coach' ? '<div class="circlebox">' + (ci.on ? circleJoin(id, ci, fn) : '<p class="muted" style="margin:0">Your Inner Circle is switched off. <a href="#/circle">Set it up</a></p>') + '</div>' : '') +
-        (tips.length ? '<div class="tips">' + tips.map(function (x) { return tipCard(x, { full: true }); }).join('') + '</div>'
+        (tips.length ? '<div class="tips big">' + tips.map(function (x) { return tipCard(x, { full: true }); }).join('') + '</div>'
           : '<div class="panel empty"><p class="muted">No tips posted yet.</p></div>'), { narrow: true }));
       if ($('#again')) $('#again').onclick = function () { route(); };
       hydrateTips($('#main')); wireJoin($('#main'));
@@ -1212,7 +1230,7 @@
     tf.onsubmit = function (ev) {
       ev.preventDefault();
       var e = $('#te'), b = $('button[type=submit]', tf), prog = $('#tprog'), title = tf.title.value.trim();
-      e.hidden = true;
+      e.hidden = true; primeAudio();
       if (!title) { e.textContent = 'Give your tip a title.'; e.hidden = false; return; }
       if (!file) { e.textContent = 'Choose a video for your tip.'; e.hidden = false; return; }
       b.disabled = true; b.textContent = 'Preparing…'; prog.hidden = false;
