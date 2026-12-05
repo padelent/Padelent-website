@@ -607,6 +607,23 @@
     return '';
   }
   function canShrink() { return !!recorderType(); }
+  // Loudest sample in a decoded sound track (0 = silent).
+  function peakOf(ab) {
+    var m = 0;
+    for (var c = 0; c < ab.numberOfChannels; c++) {
+      var d = ab.getChannelData(c), step = Math.max(1, Math.floor(d.length / 200000));
+      for (var i = 0; i < d.length; i += step) { var x = d[i] < 0 ? -d[i] : d[i]; if (x > m) m = x; }
+    }
+    return m;
+  }
+  // Does this video file have sound we can hear? true / false, or null if the phone cannot tell.
+  function hasSound(blob) {
+    if (!audioCtx) return Promise.resolve(null);
+    return blob.arrayBuffer()
+      .then(function (buf) { return new Promise(function (res, rej) { audioCtx.decodeAudioData(buf, res, rej); }); })
+      .then(function (ab) { return peakOf(ab) > 0.003; })
+      .catch(function () { return false; });
+  }
   function audioFor(file) {
     if (!audioCtx || file.size > 300 * 1048576) return Promise.resolve(null);
     var ready = audioCtx.state === 'running' ? Promise.resolve() :
@@ -618,7 +635,7 @@
       .then(function (buf) { return new Promise(function (res, rej) { audioCtx.decodeAudioData(buf, res, rej); }); })
       .then(function (ab) {
         var dest = audioCtx.createMediaStreamDestination();
-        return { track: dest.stream.getAudioTracks()[0], start: function () {
+        return { track: dest.stream.getAudioTracks()[0], loud: peakOf(ab) > 0.003, start: function () {
           var src = audioCtx.createBufferSource(); src.buffer = ab; src.connect(dest); src.start(); return src; } };
       })
       .catch(function () { return null; });   // no sound track, or the phone cannot read it
@@ -661,7 +678,9 @@
             var blob = new Blob(chunks, { type: type });
             cleanup();
             if (!blob.size) return reject(new Error('empty'));
-            resolve({ blob: blob, type: type, ext: type === 'video/mp4' ? 'mp4' : 'webm', sound: !!(a && a.track) });
+            var r = { blob: blob, type: type, ext: type === 'video/mp4' ? 'mp4' : 'webm', origSound: a ? a.loud : null };
+            // Check the smaller copy really kept its sound (some phones drop it without saying).
+            hasSound(blob).then(function (yes) { r.sound = yes; resolve(r); });
           };
           function draw() {
             g.drawImage(v, 0, 0, cw, ch);
@@ -683,9 +702,13 @@
     var p = (f.size > SHRINK_OVER && canShrink())
       ? shrinkVideo(f, onShrink).then(function (r) {
           if (r.blob.size >= f.size) return orig;
-          if (!r.sound && f.size <= MAX_MB * 1048576) return orig;   // keep the sound
+          if (r.sound === false && r.origSound !== false) {         // the smaller copy lost its sound
+            if (f.size <= MAX_MB * 1048576) return orig;              // the original fits, so send that
+            throw new Error('Your phone couldn\u2019t keep the sound when making this video smaller. ' +
+              'Please trim it shorter, or film at 720p (iPhone: Settings \u203a Camera \u203a Record Video \u203a 720p HD at 30 fps) and try again.');
+          }
           return r;
-        }).catch(function () { return orig; })
+        }, function () { return orig; })
       : Promise.resolve(orig);
     return p.then(function (r) {
       if (r.blob.size > MAX_MB * 1048576) throw new Error((f.name || 'That video') + ' is too long to send. Trim it to under 4 minutes and try again.');
