@@ -766,8 +766,25 @@
   function pickVideos(listEl, files, max, quietOk) {
     // returns a small controller that keeps a list of chosen video files
     var ctl = { files: files || [], max: max || 3 };
+    // After "+ Add video", iPhones can take a while to hand the video over once Done is tapped,
+    // with nothing on screen. Show that we're waiting, so nobody taps Done again and again.
+    ctl.waitFor = function (inp) {
+      if (ctl._hide) ctl._hide();
+      var gone = false, row = null;
+      function hide() { if (gone) return; gone = true; if (row) row.remove(); ctl._hide = null; }
+      ctl._hide = hide;
+      setTimeout(function () {
+        if (gone) return;
+        listEl.insertAdjacentHTML('beforeend', '<div class="file vwait"><span class="nm">Getting your video ready…</span><span class="muted small">After tapping Done it can take up to a minute to appear here. No need to tap again.</span><button type="button" class="x" aria-label="Hide">×</button></div>');
+        row = listEl.lastElementChild; $('.x', row).onclick = hide;
+      }, 1200);
+      if (inp) inp.addEventListener('cancel', hide, { once: true });
+      setTimeout(hide, 120000);
+    };
     ctl.add = function (list) {
+      if (ctl._hide) ctl._hide();
       Array.prototype.forEach.call(list, function (f) {
+        if (ctl.files.some(function (g) { return g.name === f.name && g.size === f.size && g.lastModified === f.lastModified; })) return;   // same video twice
         if (ctl.files.length >= ctl.max) { toast('You can add up to ' + ctl.max + ' videos.', true); return; }
         if (!/^video\//.test(typeOf(f))) { toast(f.name + ' is not a video.', true); return; }
         var limit = canShrink() ? MAX_IN_MB : MAX_MB;
@@ -1522,7 +1539,7 @@
       $$('#kinds .lopt').forEach(function (b) { b.onclick = function () { kind = b.getAttribute('data-kind'); $$('#kinds .lopt').forEach(function (x) { x.classList.toggle('on', x === b); }); summary(); }; });
       summary();
       var picker = pickVideos($('#files'), [], 3, true);
-      $('#add').onclick = function () { $('#pick').click(); };
+      $('#add').onclick = function () { picker.waitFor($('#pick')); $('#pick').click(); };
       $('#pick').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; };
       $$('#quick .chip').forEach(function (b) { b.onclick = function () { var i = $('#f').topic; if (!i.value.trim()) i.value = b.textContent + ': '; else i.value = b.textContent + ': ' + i.value.replace(/^[^:]+:\s*/, ''); i.focus(); }; });
       $('#f').onsubmit = function (ev) {
@@ -1940,7 +1957,7 @@
     var form = $('#cf');
     if (!form) return;
     var picker = pickVideos($('#files'), [], 3, !isCoach);
-    $('#add').onclick = function () { $('#pick').click(); };
+    $('#add').onclick = function () { picker.waitFor($('#pick')); $('#pick').click(); };
     $('#pick').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; };
     if ($('#rec')) { $('#rec').onclick = function () { $('#cam').click(); }; $('#cam').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; }; }
     if ($('#close')) $('#close').onclick = function () {
