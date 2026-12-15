@@ -74,13 +74,16 @@ create policy "padelent voice note listen" on storage.objects for select to auth
 
 -- What the email asks people to do. Links in emails always open Safari or Chrome, never the
 -- home-screen app (Apple doesn't allow it), and the browser makes them log in again. So the email
--- tells them to open Padelent from their home screen, and keeps a small link for computers.
+-- tells them to check the Padelent app, and to keep notifications on.
 create or replace function public.padelent_email_cta(p_button text, p_url text)
 returns text language sql immutable as $$
   select '<div style="margin-top:8px;display:inline-block;background:#D7F23A;color:#0A1420;font-weight:700;font-size:16px;padding:14px 24px;border-radius:999px;">'
-    || '&#128241; Open Padelent from your home screen</div>'
-    || '<p style="margin:10px 0 0;font-size:14px;line-height:1.5;color:#A9B8C6;">' || public.html_esc(regexp_replace(p_button, '\s+in the app$', '', 'i')) || ' in the app: tap the Padelent icon on your phone.<br>'
-    || 'On a computer? <a href="' || public.html_esc(p_url) || '" style="color:#D7F23A;">Open Padelent here</a></p>'
+    || case when p_url like '%#/inbox%' or p_url like '%#/admin/chat/%'
+            then '&#128241; Check Messages in your Padelent app'
+            else '&#128241; Open your Padelent app to see it' end
+    || '</div>'
+    || '<p style="margin:12px 0 0;font-size:14px;line-height:1.5;color:#A9B8C6;">'
+    || '&#128276; Make sure notifications are turned on for Padelent, so you see new messages and lessons straight away.</p>'
 $$;
 
 -- ---------- Email helpers ----------
