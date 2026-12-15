@@ -697,13 +697,15 @@
     });
   }
   // Returns { blob, type, ext } ready to upload, shrinking when the file is big.
-  function prepareVideo(f, onShrink) {
+  // quietOk: a player's clip of their game, where sound doesn't matter, so never stop to ask about it.
+  function prepareVideo(f, onShrink, quietOk) {
     var orig = { blob: f, type: typeOf(f), ext: extOf(f) || (typeOf(f) === 'video/quicktime' ? 'mov' : 'mp4') };
     var p = (f.size > SHRINK_OVER && canShrink())
       ? shrinkVideo(f, onShrink).then(function (r) {
           if (r.blob.size >= f.size) return orig;
           if (r.sound === false && r.origSound !== false) {         // the smaller copy lost its sound
             if (f.size <= MAX_MB * 1048576) return orig;              // the original fits, so send that
+            if (quietOk) return r;                                     // players' game clips are fine without sound
             // Maybe the video never had sound (screen recordings, some edited clips). Let them decide.
             if (confirm('We couldn\u2019t find any sound in this video once it was made smaller.\n\nIf it should have sound, press Cancel, then trim it shorter or film at 720p and try again.\n\nPress OK to post it without sound.')) return r;
             throw new Error('Not posted. Trim the video shorter, or film at 720p (iPhone: Settings \u203a Camera \u203a Record Video \u203a 720p HD at 30 fps), and try again.');
@@ -722,7 +724,7 @@
       (f.size / 1048576).toFixed(f.size > 10485760 ? 0 : 1) + 'MB</span><span class="muted small stage"></span><span class="prog"><b></b></span>' +
       '<button type="button" class="x" aria-label="Remove ' + esc(f.name) + '">×</button></div>';
   }
-  function pickVideos(listEl, files, max) {
+  function pickVideos(listEl, files, max, quietOk) {
     // returns a small controller that keeps a list of chosen video files
     var ctl = { files: files || [], max: max || 3 };
     ctl.add = function (list) {
@@ -748,13 +750,19 @@
           var bar = row && $('.prog b', row), stage = row && $('.stage', row);
           function show(t, r) { if (stage) stage.textContent = t; if (bar) bar.style.width = Math.round(r * 100) + '%'; }
           $$('.x', listEl).forEach(function (b) { b.disabled = true; });
-          return prepareVideo(f, function (r) { show('Shrinking', r); }).then(function (v) {
+          return prepareVideo(f, function (r) { show('Shrinking', r); }, quietOk).then(function (v) {
             var path = me.id + '/' + Date.now() + '-' + rand() + '.' + v.ext;
             show('Uploading', 0);
             return upload('lesson-videos', path, v.blob, v.type, function (r) { show(r >= 1 ? 'Done' : 'Uploading', r); });
           }).then(function (pth) { paths.push(pth); });
         });
-      }, Promise.resolve()).then(function () { return paths; });
+      }, Promise.resolve()).then(function () { return paths; }, function (err) {
+        // Something went wrong: let them remove or change the videos and try again.
+        $$('.x', listEl).forEach(function (b) { b.disabled = false; });
+        $$('.stage', listEl).forEach(function (s) { s.textContent = ''; });
+        $$('.prog b', listEl).forEach(function (b) { b.style.width = '0%'; });
+        throw err;
+      });
     };
     return ctl;
   }
@@ -1474,7 +1482,7 @@
       }
       $$('#kinds .lopt').forEach(function (b) { b.onclick = function () { kind = b.getAttribute('data-kind'); $$('#kinds .lopt').forEach(function (x) { x.classList.toggle('on', x === b); }); summary(); }; });
       summary();
-      var picker = pickVideos($('#files'), [], 3);
+      var picker = pickVideos($('#files'), [], 3, true);
       $('#add').onclick = function () { $('#pick').click(); };
       $('#pick').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; };
       $$('#quick .chip').forEach(function (b) { b.onclick = function () { var i = $('#f').topic; if (!i.value.trim()) i.value = b.textContent + ': '; else i.value = b.textContent + ': ' + i.value.replace(/^[^:]+:\s*/, ''); i.focus(); }; });
@@ -1892,7 +1900,7 @@
 
     var form = $('#cf');
     if (!form) return;
-    var picker = pickVideos($('#files'), [], 3);
+    var picker = pickVideos($('#files'), [], 3, !isCoach);
     $('#add').onclick = function () { $('#pick').click(); };
     $('#pick').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; };
     if ($('#rec')) { $('#rec').onclick = function () { $('#cam').click(); }; $('#cam').onchange = function (ev) { picker.add(ev.target.files); ev.target.value = ''; }; }
