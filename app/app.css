@@ -391,3 +391,7 @@ a.lopt:hover, a.lopt:focus-visible { border-color: var(--acc); }
 .tips.big .tbody b { font-size: 18px; }
 .tips:not(.big) .tfull span { display: none; }
 .tips:not(.big) .tfull { padding: 8px; }
+
+/* Save video button under lesson and chat videos */
+.vsave-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vsave-wrap .vsave { align-self: flex-start; }

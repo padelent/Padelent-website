@@ -440,17 +440,56 @@
         .catch(function (err) { e.textContent = err.message; e.hidden = false; btn.disabled = false; btn.textContent = label; });
     };
   }
+  // "Save video": on a phone this opens the share sheet, where "Save Video" puts it in the camera roll.
+  // Elsewhere it downloads the file. The video is fetched on the first tap; if the phone then needs
+  // a fresh tap before it will open the share sheet, the button says so.
+  function addSave(v, url) {
+    if (!v || !v.parentNode || v.getAttribute('data-save')) return;
+    v.setAttribute('data-save', '1');
+    var wrap = document.createElement('div');
+    wrap.className = 'vsave-wrap';
+    v.parentNode.insertBefore(wrap, v); wrap.appendChild(v);
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn sm vsave'; b.textContent = 'Save video';
+    wrap.appendChild(b);
+    var file = null;
+    function share() {
+      if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+        return navigator.share({ files: [file] }).then(function () { b.textContent = 'Save video'; }, function (err) {
+          if (err && err.name === 'NotAllowedError') { b.textContent = 'Tap again to save'; return; }
+          b.textContent = 'Save video';   // they closed the share sheet
+        });
+      }
+      var a = document.createElement('a'), u = URL.createObjectURL(file);
+      a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+      b.textContent = 'Saved to downloads';
+      return Promise.resolve();
+    }
+    b.onclick = function () {
+      if (file) { share(); return; }
+      b.disabled = true; b.textContent = 'Getting video…';
+      fetch(url).then(function (r) { if (!r.ok) throw new Error('fetch'); return r.blob(); }).then(function (blob) {
+        var type = blob.type && /^video\//.test(blob.type) ? blob.type : 'video/mp4';
+        var name = (url.split('?')[0].split('/').pop() || 'padelent-video').replace(/[^\w.-]+/g, '-');
+        if (!/\.(mp4|mov|webm|m4v)$/i.test(name)) name += type === 'video/quicktime' ? '.mov' : type === 'video/webm' ? '.webm' : '.mp4';
+        file = new File([blob], name, { type: type });
+        b.disabled = false;
+        return share();
+      }).catch(function () { b.disabled = false; b.textContent = 'Save video'; toast('The video could not be saved. Check your connection and try again.', true); });
+    };
+  }
   function hydrateMedia(root) {
     $$('[data-media]', root).forEach(function (el) {
       signedUrl(el.getAttribute('data-media'), 'chat-media').then(function (u) {
-        if (el.tagName === 'VIDEO') { el.src = u + '#t=0.1'; return; }
+        if (el.tagName === 'VIDEO') { el.src = u + '#t=0.1'; addSave(el, u); return; }
         var img = $('img', el); if (img) img.src = u; el.href = u;
       }).catch(function () { el.outerHTML = '<div class="file small muted">This ' + (el.tagName === 'VIDEO' ? 'video' : 'photo') + ' could not be loaded.</div>'; });
     });
   }
   function hydrateVideos(root) {
     $$('video[data-path]', root).forEach(function (v) {
-      signedUrl(v.getAttribute('data-path')).then(function (u) { v.src = u + '#t=0.1'; })
+      signedUrl(v.getAttribute('data-path')).then(function (u) { v.src = u + '#t=0.1'; addSave(v, u); })
         .catch(function () { v.outerHTML = '<div class="file small muted">This video could not be loaded.</div>'; });
     });
   }
