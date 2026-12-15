@@ -2469,15 +2469,21 @@
   // Home-screen app on iPhone: the app fills the whole screen, but iPhone reports the page height short by
   // the status bar, which left a gap under the bottom bar. Use the real screen height instead.
   (function () {
+    // Only when the app really fills the screen: in split screen, a floating window, a folding or dual-screen
+    // phone, or an iPad window the screen size is not the app's size, and using it cut the page off.
     function size() {
-      if (!navigator.standalone || !window.screen) return;
-      var land = window.innerWidth > window.innerHeight;
+      var root = document.documentElement, ih = window.innerHeight, iw = window.innerWidth;
+      if (!navigator.standalone || !window.screen) { root.style.removeProperty('--apph'); return; }
+      var land = iw > ih;
+      var sw = land ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
       var h = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
-      document.documentElement.style.setProperty('--apph', h + 'px');
+      if (Math.abs(sw - iw) > 2 || h < ih || h - ih > 80) { root.style.removeProperty('--apph'); return; }
+      root.style.setProperty('--apph', h + 'px');
     }
     size();
     window.addEventListener('orientationchange', function () { setTimeout(size, 300); });
     window.addEventListener('resize', size);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { if (!document.body.classList.contains('kb')) size(); });
   })();
 
   // iPhone: hide the bottom bar while typing. The app is a fixed frame (the window itself never scrolls),
