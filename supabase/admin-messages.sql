@@ -78,12 +78,10 @@ create policy "padelent voice note listen" on storage.objects for select to auth
 create or replace function public.padelent_email_cta(p_button text, p_url text)
 returns text language sql immutable as $$
   select '<div style="margin-top:8px;display:inline-block;background:#D7F23A;color:#0A1420;font-weight:700;font-size:16px;padding:14px 24px;border-radius:999px;">'
-    || case when p_url like '%#/inbox%' or p_url like '%#/admin/chat/%'
-            then '&#128241; Check Messages in your Padelent app'
-            else '&#128241; Open your Padelent app to see it' end
+    || '&#128241; Check your Padelent app'
     || '</div>'
     || '<p style="margin:12px 0 0;font-size:14px;line-height:1.5;color:#A9B8C6;">'
-    || '&#128276; Make sure notifications are turned on for Padelent, so you see new messages and lessons straight away.</p>'
+    || '&#128276; Not getting notifications? Turn them on in the Padelent app.</p>'
 $$;
 
 -- ---------- Email helpers ----------
