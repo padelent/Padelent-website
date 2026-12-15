@@ -763,6 +763,15 @@
       (f.size / 1048576).toFixed(f.size > 10485760 ? 0 : 1) + 'MB</span><span class="muted small stage"></span><span class="prog"><b></b></span>' +
       '<button type="button" class="x" aria-label="Remove ' + esc(f.name) + '">×</button></div>';
   }
+  // Single-video buttons (profile intro, tips): say we're waiting while the phone gets the video ready.
+  function waitLabel(btn, inp) {
+    var label = btn.textContent, gone = false;
+    function back() { if (gone) return; gone = true; if (btn.textContent === 'Getting your video ready…') btn.textContent = label; }
+    setTimeout(function () { if (!gone) btn.textContent = 'Getting your video ready…'; }, 1200);
+    inp.addEventListener('cancel', back, { once: true });
+    inp.addEventListener('change', back, { once: true });
+    setTimeout(back, 120000);
+  }
   function pickVideos(listEl, files, max, quietOk) {
     // returns a small controller that keeps a list of chosen video files
     var ctl = { files: files || [], max: max || 3 };
@@ -1309,7 +1318,7 @@
       }).catch(function (err) { e.textContent = err.message; e.hidden = false; b.disabled = false; });
     };
     var tf = $('#tf');
-    $('#tvb').onclick = function () { $('#tv').click(); };
+    $('#tvb').onclick = function () { waitLabel($('#tvb'), $('#tv')); $('#tv').click(); };
     $('#tv').onchange = function (ev) {
       var f = ev.target.files[0]; if (!f) return;
       if (f.size > (canShrink() ? MAX_IN_MB : MAX_MB) * 1048576) { toast('That video is too big. Keep tips under 2 minutes.', true); return; }
@@ -2182,7 +2191,7 @@
         .then(function (p2) { me = p2; toast('Photo saved'); coachProfileForm(); })
         .catch(function (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Add photo'; });
     };
-    $('#introBtn').onclick = function () { $('#intro').click(); };
+    $('#introBtn').onclick = function () { waitLabel($('#introBtn'), $('#intro')); $('#intro').click(); };
     if ($('#introDel')) $('#introDel').onclick = function () { rpc('save_my_profile', { p: { intro_video_url: '' } }).then(function (p2) { me = p2; coachProfileForm(); }); };
     $('#intro').onchange = function (ev) {
       var file = ev.target.files[0]; if (!file) return;
