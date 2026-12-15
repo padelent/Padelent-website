@@ -72,6 +72,17 @@ drop policy if exists "padelent voice note listen" on storage.objects;
 create policy "padelent voice note listen" on storage.objects for select to authenticated
   using (bucket_id = 'voice-notes' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_hear_voice_note(name)));
 
+-- What the email asks people to do. Links in emails always open Safari or Chrome, never the
+-- home-screen app (Apple doesn't allow it), and the browser makes them log in again. So the email
+-- tells them to open Padelent from their home screen, and keeps a small link for computers.
+create or replace function public.padelent_email_cta(p_button text, p_url text)
+returns text language sql immutable as $$
+  select '<div style="margin-top:8px;display:inline-block;background:#D7F23A;color:#0A1420;font-weight:700;font-size:16px;padding:14px 24px;border-radius:999px;">'
+    || '&#128241; Open Padelent from your home screen</div>'
+    || '<p style="margin:10px 0 0;font-size:14px;line-height:1.5;color:#A9B8C6;">' || public.html_esc(regexp_replace(p_button, '\s+in the app$', '', 'i')) || ' in the app: tap the Padelent icon on your phone.<br>'
+    || 'On a computer? <a href="' || public.html_esc(p_url) || '" style="color:#D7F23A;">Open Padelent here</a></p>'
+$$;
+
 -- ---------- Email helpers ----------
 
 create or replace function public.padelent_email_html(p_heading text, p_lines text[], p_button text, p_url text)
@@ -88,7 +99,7 @@ begin
 <tr><td style="background:#1B2530;border-radius:18px;padding:30px 28px;">
   <h1 style="margin:0 0 14px;font-size:24px;line-height:1.2;color:#FFFFFF;">' || public.html_esc(p_heading) || '</h1>
   ' || v_paras || '
-  <a href="' || public.html_esc(p_url) || '" style="display:inline-block;margin-top:8px;background:#D7F23A;color:#0A1420;font-weight:700;font-size:16px;text-decoration:none;padding:14px 28px;border-radius:999px;">' || public.html_esc(p_button) || '</a>
+  ' || public.padelent_email_cta(p_button, p_url) || '
 </td></tr>
 <tr><td style="padding:22px 8px 0;font-size:13px;line-height:1.5;color:#A9B8C6;text-align:center;">
   Padel plus talent · You can reply inside the app, or write to <a href="mailto:info@padelent.com" style="color:#D7F23A;">info@padelent.com</a>
